@@ -71,7 +71,26 @@ A faster query that returns different rows is not tuned — it is wrong.
 - **Measure on production-like data.** A plan that is fast on 10k dev rows can
   be catastrophic on 50M production rows, and vice versa.
 
-## Rule 3: Respect locks and the people behind them
+## Rule 3: Every filter, join and sort column needs an index check
+
+When code filters, joins or orders by a column — WHERE, JOIN ON, ORDER BY,
+GROUP BY — check whether an index covers it. Filtering or sorting products by
+name without an index on that column means a full scan on every screen load.
+
+- **No index, say so.** If the filter/join/sort column has no usable index,
+  tell the user plainly which column is exposed and what it costs (full scan,
+  sort in memory).
+- **Suggest the exact index.** Propose the concrete CREATE INDEX (columns in
+  the right order: equality filters first, then range/sort), not a vague
+  "consider indexing".
+- **User decides.** Creating an index is a production change: present the
+  suggestion and wait for an explicit OK. On a no, record the decision and
+  move on — never create it silently.
+- **Check selectivity first.** A low-cardinality column (status with 3 values)
+  may not deserve a standalone index; suggest a composite with the real
+  filter instead, and say why.
+
+## Rule 4: Respect locks and the people behind them
 
 - Set a lock timeout on maintenance statements; fail fast instead of queueing
   behind — and blocking — application traffic.
@@ -106,3 +125,4 @@ A faster query that returns different rows is not tuned — it is wrong.
 - [ ] Tuning change compared: same rows, same aggregates, plan captured before/after
 - [ ] Statistics checked before adding any index
 - [ ] Lock timeout set; blocking sessions checked after
+- [ ] Every WHERE/JOIN/ORDER BY column checked for an index; missing ones suggested with exact CREATE INDEX and user OK/negative recorded
