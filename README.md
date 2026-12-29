@@ -1,3 +1,5 @@
+![SQL Safety & Tuning](assets/banner-en.webp)
+
 # sql-safety-and-tuning
 
 **English** | [Português](README.pt-BR.md)
@@ -61,6 +63,8 @@ Public Kaggle datasets imported into **local SQLite by script** — the machine 
 ### Instacart — big table, selective filter (3.4M orders, 32.4M items)
 
 Dataset: The Instacart Online Grocery Shopping Dataset 2017 (Kaggle). Best of 5 runs, with warm-up.
+
+![Instacart benchmark](assets/benchmark-instacart-en.webp)
 
 | Screen query | Without the skill (no indexes) | With the skill | Improvement |
 |---|---|---|---|
