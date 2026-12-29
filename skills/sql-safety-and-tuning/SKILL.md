@@ -70,6 +70,11 @@ A faster query that returns different rows is not tuned — it is wrong.
   tell which one helped — or which one broke the result.
 - **Measure on production-like data.** A plan that is fast on 10k dev rows can
   be catastrophic on 50M production rows, and vice versa.
+- **Record before and after, always.** Whenever this skill is triggered for
+  tuning, write down the starting state (query time, plan, rows read) and,
+  after the change, the final state measured the same way. Report the gain in
+  plain numbers: "2min → 30s, 75% faster, same result". No recorded baseline,
+  no claimed improvement.
 
 ## Rule 3: Every filter, join and sort column needs an index check
 
