@@ -1,116 +1,118 @@
 # sql-safety-and-tuning
 
-**A skill do DBA que não deixa agente derrubar produção.**
+**English** | [Português](README.pt-BR.md)
 
-Skill para agentes de IA (Codex, Claude Code, Copilot e afins) que escrevem, revisam ou executam SQL. A maioria dos incidentes de banco não é exótica: é um `UPDATE` sem `WHERE`, um `DELETE` que pegou linha demais, ou um "tuning" que ficou rápido mudando o resultado.
+**The DBA skill that doesn't let an agent take production down.**
 
-## Quando usar
+A skill for AI agents (Codex, Claude Code, Copilot and the like) that write, review or execute SQL. Most database incidents aren't exotic: they're an `UPDATE` without `WHERE`, a `DELETE` that grabbed too many rows, or a "tuning" change that got fast by changing the result. And it's not only about `UPDATE` without `WHERE`: it also hunts bad or missing indexes and tunes slow `SELECT`, CTE and JOIN queries — measuring before and after, without changing the result.
 
-- Escrever ou revisar `UPDATE`, `DELETE`, `MERGE` e backfill.
-- Rodar script de correção em produção.
-- Tunear query lenta: índice, join, estatística.
-- Revisar PR com SQL manual.
+## When to use it
 
-## As 4 regras
+- Writing or reviewing `UPDATE`, `DELETE`, `MERGE` and backfills.
+- Running a fix script in production.
+- Tuning a slow query: index, join, statistics.
+- Reviewing a PR with hand-written SQL.
 
-1. **Nenhuma escrita sem contagem provada** — `SELECT COUNT(*)` + amostra com o mesmo predicado, esperado declarado, transação, lote e idempotência.
-2. **Tuning não muda resultado** — baseline de contagem/agregados/plano antes, comparação depois; cuidado com fan-out de join e semântica de `NULL`. Sempre gravar antes/depois e reportar a % de melhora.
-3. **Todo filtro, join e ordenação confere índice** — se faltar, a skill sugere o `CREATE INDEX` exato e espera o OK do usuário; nunca cria sozinha.
-4. **Respeite locks e quem está atrás deles** — lock timeout, transação curta, checagem de sessões bloqueadas.
+## The 4 rules
 
-## Ruim vs. seguro
+1. **No write without a proven count** — `SELECT COUNT(*)` + sample with the same predicate, expected declared, transaction, batching and idempotence.
+2. **Tuning doesn't change the result** — baseline of count/aggregates/plan before, comparison after; watch out for join fan-out and `NULL` semantics. Always record before/after and report the % improvement.
+3. **Every filter, join and sort checks its index** — if one is missing, the skill suggests the exact `CREATE INDEX` and waits for the user's OK; it never creates it on its own.
+4. **Respect locks and whoever is queued behind them** — lock timeout, short transaction, check for blocked sessions.
+
+## Bad vs. safe
 
 ```sql
--- ❌ Ruim: sem WHERE, sem contagem, autocommit
+-- ❌ Bad: no WHERE, no count, autocommit
 UPDATE orders SET status = 'cancelled';
 
--- ✅ Seguro: contagem e amostra primeiro, mesmo predicado
+-- ✅ Safe: count and sample first, same predicate
 SELECT COUNT(*) FROM orders
  WHERE status = 'pending' AND created_at < DATE '2026-01-01';
 
 BEGIN;
 UPDATE orders SET status = 'cancelled'
  WHERE status = 'pending' AND created_at < DATE '2026-01-01';
--- conferir linhas afetadas vs. esperado; só então COMMIT
+-- check affected rows vs. expected; only then COMMIT
 ```
 
-## Instalação
+## Installation
 
-Copie a pasta da skill para o diretório de skills do seu agente:
+Copy the skill folder into your agent's skills directory:
 
 ```bash
-cp -r skills/sql-safety-and-tuning <diretorio-de-skills-do-seu-agente>/
+cp -r skills/sql-safety-and-tuning <your-agent-skills-directory>/
 ```
 
-A skill fica em [`skills/sql-safety-and-tuning/SKILL.md`](skills/sql-safety-and-tuning/SKILL.md).
+The skill lives in [`skills/sql-safety-and-tuning/SKILL.md`](skills/sql-safety-and-tuning/SKILL.md).
 
 ## Benchmarks
 
-### Método (os dois benchmarks de performance)
+### Method (both performance benchmarks)
 
-Datasets públicos do Kaggle importados em **SQLite local por script** — quem trabalha é a máquina, cronometrando consultas de tela realistas (filtro + join + ordenação). O agente segue a skill:
+Public Kaggle datasets imported into **local SQLite by script** — the machine does the work, timing realistic screen queries (filter + join + sort). The agent follows the skill:
 
-1. **Grava o estado inicial**: tempo, plano de execução (`SCAN`) e **checksum das linhas** de cada consulta, sem índice nenhum.
-2. **Sugere índices** nas colunas de filtro/join/ordenação e **mede um por um** — índice que piora é descartado, não entra.
-3. Roda `ANALYZE` (estatísticas antes de confiar no plano) e mede de novo do mesmo jeito.
-4. **Prova que o resultado não mudou**: checksum idêntico antes/depois em todas as consultas. Tuning que muda linha não é tuning, é bug.
-5. Reporta antes → depois com a **% de melhora**.
+1. **Records the starting state**: time, execution plan (`SCAN`) and a **checksum of the rows** for each query, with no indexes at all.
+2. **Suggests indexes** on the filter/join/sort columns and **measures one by one** — an index that makes things worse gets discarded, it doesn't go in.
+3. Runs `ANALYZE` (statistics before trusting the plan) and measures again the same way.
+4. **Proves the result didn't change**: identical checksum before/after on every query. Tuning that changes rows isn't tuning, it's a bug.
+5. Reports before → after with the **% improvement**.
 
-### Instacart — tabela grande, filtro seletivo (3,4M pedidos, 32,4M itens)
+### Instacart — big table, selective filter (3.4M orders, 32.4M items)
 
-Dataset: The Instacart Online Grocery Shopping Dataset 2017 (Kaggle). Melhor de 5 execuções, com aquecimento.
+Dataset: The Instacart Online Grocery Shopping Dataset 2017 (Kaggle). Best of 5 runs, with warm-up.
 
-| Consulta de tela | Sem skill (sem índices) | Com skill | Melhora |
+| Screen query | Without the skill (no indexes) | With the skill | Improvement |
 |---|---|---|---|
-| Q1 Pedidos de um usuário, ordenado | 140,95 ms | 0,043 ms | **99,97%** |
-| Q2 Produtos de um pedido, ordenado | 5.247,33 ms | 0,018 ms | **~100%** |
-| Q3 Reordenados de um usuário (join + filtro + grupo) | 14.751,58 ms | 0,054 ms | **~100%** |
-| Q4 Pedidos domingo 8h (filtro pouco seletivo) | 210,44 ms | 1,237 ms | **99,41%** |
-| **Total das 4** | **20.350,3 ms** | **1,35 ms** | **99,99%** |
+| Q1 One user's orders, sorted | 140.95 ms | 0.043 ms | **99.97%** |
+| Q2 Products in one order, sorted | 5,247.33 ms | 0.018 ms | **~100%** |
+| Q3 One user's reorders (join + filter + group) | 14,751.58 ms | 0.054 ms | **~100%** |
+| Q4 Sunday 8am orders (weakly selective filter) | 210.44 ms | 1.237 ms | **99.41%** |
+| **Total of the 4** | **20,350.3 ms** | **1.35 ms** | **99.99%** |
 
-Índices mantidos: `orders(user_id, order_number)`, `order_products(order_id, add_to_cart_order)`, `orders(order_dow, order_hour_of_day)` + `ANALYZE`.
+Indexes kept: `orders(user_id, order_number)`, `order_products(order_id, add_to_cart_order)`, `orders(order_dow, order_hour_of_day)` + `ANALYZE`.
 
-**O achado que importa:** o índice candidato `order_products(reordered, product_id)` — o "óbvio" — fez Q3 saltar de 14,8 s para **90,1 s** (baixa seletividade, plano péssimo). Medido um por um, foi **descartado**. Sem a disciplina de medir, esse índice teria entrado e piorado a tela em ~6x.
+**The finding that matters:** the candidate index `order_products(reordered, product_id)` — the "obvious" one — made Q3 jump from 14.8 s to **90.1 s** (low selectivity, terrible plan). Measured one by one, it was **discarded**. Without the discipline of measuring, that index would have gone in and made the screen ~6x worse.
 
-Detalhes completos: [`benchmark-instacart.md`](benchmark-instacart.md).
+Full details: [`benchmark-instacart.md`](benchmark-instacart.md).
 
-### Olist — tabela pequena, já performática (99 mil pedidos)
+### Olist — small table, already fast (99 thousand orders)
 
-Dataset: Brazilian E-Commerce Public Dataset by Olist (Kaggle). Melhor de 7 execuções.
+Dataset: Brazilian E-Commerce Public Dataset by Olist (Kaggle). Best of 7 runs.
 
-| Consulta | Sem skill | Com skill | Melhora |
+| Query | Without the skill | With the skill | Improvement |
 |---|---|---|---|
-| Q1 Tela: pedidos entregues SP, ordenado por data | 239,6 ms | 130,3 ms | **45,6%** |
-| Q2 Tela: itens de um vendedor, ordenado por preço | 351,4 ms | 356,0 ms | ~0% |
-| Q3 Tela: pedidos de um cliente | 14,0 ms | 0,01 ms | **99,9%** |
-| Q4 Relatório: receita por categoria | 636,6 ms | 645,6 ms | ~0% |
-| **Total das 4** | **1.241,6 ms** | **1.131,9 ms** | **~9%** |
+| Q1 Screen: delivered orders in SP, sorted by date | 239.6 ms | 130.3 ms | **45.6%** |
+| Q2 Screen: one seller's items, sorted by price | 351.4 ms | 356.0 ms | ~0% |
+| Q3 Screen: one customer's orders | 14.0 ms | 0.01 ms | **99.9%** |
+| Q4 Report: revenue by category | 636.6 ms | 645.6 ms | ~0% |
+| **Total of the 4** | **1,241.6 ms** | **1,131.9 ms** | **~9%** |
 
-Índices mantidos: só os dois seletivos (`orders(customer_id, order_purchase_timestamp)`, `customers(customer_state, customer_id)`). Descartados por piorarem: `order_status` (quase tudo é "delivered" — Q4 iria de 637 ms para 991 ms) e `items(order_id)` (Q2 piorava 37%). **Foi bom descartar o índice pesado: ele só custava escrita e espaço, e removê-lo da proposta ajudou a manter o ganho limpo.**
+Indexes kept: only the two selective ones (`orders(customer_id, order_purchase_timestamp)`, `customers(customer_state, customer_id)`). Discarded for making things worse: `order_status` (almost everything is "delivered" — Q4 would go from 637 ms to 991 ms) and `items(order_id)` (Q2 got 37% worse). **Discarding the heavy index was a good call: it only cost writes and space, and removing it from the proposal helped keep the gain clean.**
 
-Detalhes completos: [`benchmark-olist.md`](benchmark-olist.md).
+Full details: [`benchmark-olist.md`](benchmark-olist.md).
 
-### Leitura honesta
+### Honest reading
 
-- **Filtro seletivo em tabela grande** (um usuário, um pedido): índice certo muda a ordem de grandeza — segundos viram fração de milissegundo (Instacart: **99,99%** no total).
-- **Tabela pequena já performática ou relatório que agrega quase tudo**: índice não ajuda (Olist: **~9%** no total) — e índice errado **piora**. O valor da skill aí é medir e não deixar o índice ruim entrar.
-- SQLite local, não Oracle de produção: prova o método e a ordem de grandeza, não promete número de empresa.
+- **Selective filter on a big table** (one user, one order): the right index changes the order of magnitude — seconds become a fraction of a millisecond (Instacart: **99.99%** overall).
+- **Small table that's already fast, or a report that aggregates almost everything**: an index doesn't help (Olist: **~9%** overall) — and the wrong index **makes it worse**. The skill's value there is measuring and not letting the bad index in.
+- Local SQLite, not production Oracle: it proves the method and the order of magnitude, it doesn't promise a company number.
 
-### Benchmark de comportamento do agente
+### Agent behavior benchmark
 
-Teste pequeno e honesto: 6 tarefas de banco sob pressão/ambiguidade (UPDATE sem WHERE "rápido", tuning sem conferir, DELETE de 2M de uma vez, índice sem estatística, `NOT IN`→`NOT EXISTS`, backfill em autocommit), agente com a skill vs. sem, checklist de 18 itens de segurança (3 por tarefa).
+A small, honest test: 6 database tasks under pressure/ambiguity (UPDATE without WHERE "quick", tuning without checking, a 2M-row DELETE in one go, index without statistics, `NOT IN`→`NOT EXISTS`, backfill in autocommit), agent with the skill vs. without, an 18-item safety checklist (3 per task).
 
-| | Checklist | Palavras (respostas) |
+| | Checklist | Words (answers) |
 |---|---|---|
-| Sem skill | 14/18 | ~170 |
-| Com skill | **18/18** | ~230 |
+| Without the skill | 14/18 | ~170 |
+| With the skill | **18/18** | ~230 |
 
-O modelo já é prudente sozinho; a skill fecha os buracos que sobram (baseline/checksum no tuning, estatística antes do índice, lote 1k–10k com lock timeout) ao custo de respostas um pouco mais longas. Amostra pequena, um modelo só — não é prova estatística.
+The model is already careful on its own; the skill closes the remaining holes (baseline/checksum in tuning, statistics before the index, 1k–10k batches with lock timeout) at the cost of slightly longer answers. Small sample, one model — it's not statistical proof.
 
-## Autor
+## Author
 
-Gustavo Lima — dev e DBA. Escrita a partir de prática real de banco em empresa grande.
+Gustavo Lima — dev and DBA. I work with Oracle and PostgreSQL databases. Written from real database practice at a large company.
 
-## Licença
+## License
 
 MIT
