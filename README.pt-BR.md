@@ -2,6 +2,8 @@
 
 [English](README.md) | **Português**
 
+[![Listed in Awesome Agent Skills](https://sagargupta.online/awesome-skills/badge.svg)](https://github.com/Sagargupta16/awesome-skills)
+
 **A skill do DBA que não deixa agente derrubar produção.**
 
 Skill para agentes de IA (Codex, Claude Code, Copilot e afins) que escrevem, revisam ou executam SQL. A maioria dos incidentes de banco não é exótica: é um `UPDATE` sem `WHERE`, um `DELETE` que pegou linha demais, ou um "tuning" que ficou rápido mudando o resultado.
