@@ -125,4 +125,5 @@ MIT
 
 ## Version
 
+- **v1.1.0** — 2026-12-30: ambiguous-scope stop; preview count/sample approval gate; writes bound to frozen approved keys with joined-input revalidation; full bidirectional result comparison; durable batch checkpoints; lock timeout with rollback, session restore, and rethrow; DDL/non-transactional rollback limits; SQL Server caller-owned transaction locks; matched-vs-changed/no-op rowcounts; per-dialect controls.
 - **v1.0.0** — 2026-12-30

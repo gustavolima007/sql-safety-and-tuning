@@ -121,4 +121,5 @@ MIT
 
 ## Version
 
+- **v1.1.0** — 2026-12-30: parada por escopo ambíguo; approval gate com count/sample; escrita vinculada às chaves aprovadas congeladas com revalidação dos inputs de join; comparação completa bidirecional; checkpoints de lote duráveis; lock timeout com rollback, restauração de sessão e rethrow; limites de rollback em DDL/não transacional; locks de transação do chamador no SQL Server; rowcount matched vs. changed/no-op; controles por dialeto.
 - **v1.0.0** — 2026-12-30
