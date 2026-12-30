@@ -122,3 +122,7 @@ Gustavo Lima — dev and DBA. I work with Oracle and PostgreSQL databases. Writt
 ## License
 
 MIT
+
+## Version
+
+- **v1.0.0** — 2026-12-30
