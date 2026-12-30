@@ -99,8 +99,11 @@ SELECT id, approved_status, approved_created_at FROM approved_keys ORDER BY id L
 ## Rule 2: Wrap writes in a transaction with a lock timeout
 
 - **Set a lock timeout first** (table above) so the statement fails fast
-  instead of queueing behind — or blocking — production traffic. State the
-  value; never rely on the engine default (SQL Server waits forever).
+  instead of queueing behind production traffic. A lock timeout bounds how
+  long *you* wait to acquire locks; it does not bound how long you hold them
+  or block others once acquired — short transactions and per-batch commits
+  bound that. State the value; never rely on the engine default (SQL Server
+  waits forever).
 - **Open an explicit transaction**, run the write, verify the affected
   rowcount matches the approved count, then commit. On any mismatch, roll
   back and investigate — do not "fix it forward" inside the same transaction.
