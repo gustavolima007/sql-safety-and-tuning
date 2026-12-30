@@ -1,4 +1,4 @@
-![SQL Safety & Tuning](assets/banner-pt.webp)
+![SQL Safety & Tuning](assets/banner-en.webp)
 
 # sql-safety-and-tuning
 
