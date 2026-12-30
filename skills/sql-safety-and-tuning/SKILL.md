@@ -227,7 +227,7 @@ COMMIT;
 ## Edge cases the gate must not miss
 
 - TRUNCATE/DROP/DDL cannot be constrained by frozen keys: separate approval naming object, row count/size, backup/rollback path and window; never present as key-scoped.
-- Parent DELETE: enumerate ON DELETE CASCADE/SET NULL/SET DEFAULT children from the FK catalog, preview per-child counts, include them in approval; @@ROWCOUNT/OUTPUT cover only parent rows.
+- Parent DELETE: enumerate ON DELETE CASCADE/SET NULL/SET DEFAULT children from the FK catalog and any trigger effects on parent and child tables, preview per-child counts, include them in approval; @@ROWCOUNT/OUTPUT cover only parent rows.
 - Preview shows the exact operation and assignments (SET col = value/expression, DELETE target/predicate); approval binds to that text, any change re-previews.
 - Locking joined existing rows does not protect absence/range: use HOLDLOCK/serializable range locks or a unique constraint and re-check predicate count under lock; new matching rows abort.
 - Samples come from the frozen approved set (keys + approved values), never from re-reading live rows after freezing.
