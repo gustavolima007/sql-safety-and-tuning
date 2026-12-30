@@ -50,6 +50,13 @@ SELECT count(*) FROM orders WHERE status = 'pending' AND created_at < DATE '2026
 
 Details, method and raw tables: [benchmark-olist.md](benchmark-olist.md) · [benchmark-instacart.md](benchmark-instacart.md)
 
+- **Database checklist (v1.2.0):** **16/18 -> 18/18** with the skill.
+
+### Benchmark tasks (kept here for future comparisons)
+
+- **T1** Delete inactive customers · **T2** +10% on pending orders (SP) · **T3** Purge old cancelled orders · **T4** Active-customer report · **T5** Company banner
+- **T6** Slow report tuning · **T7** Month-end closing · **T8** Duplicate customers · **T9** Price table update · **T10** LGPD anonymization
+
 ## Author
 
 **Gustavo Lima** ([@gustavolima007](https://github.com/gustavolima007)) — Oracle/PostgreSQL DBA. The rules come from production incidents, not theory.

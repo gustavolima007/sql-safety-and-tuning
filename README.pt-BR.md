@@ -50,6 +50,13 @@ SELECT count(*) FROM orders WHERE status = 'pending' AND created_at < DATE '2026
 
 Detalhe, método e tabelas brutas: [benchmark-olist.md](benchmark-olist.md) · [benchmark-instacart.md](benchmark-instacart.md)
 
+- **Checklist de banco (v1.2.0):** **16/18 -> 18/18** com a skill.
+
+### Tarefas do benchmark (ficam aqui para comparar futuros)
+
+- **T1** Excluir clientes inativos · **T2** +10% pedidos pendentes (SP) · **T3** Expurgar cancelados antigos · **T4** Relatório de clientes ativos · **T5** Banner na empresa
+- **T6** Tuning de relatório lento · **T7** Fechamento do mês · **T8** Clientes duplicados · **T9** Atualização da tabela de preços · **T10** Anonimização LGPD
+
 ## Autor
 
 **Gustavo Lima** ([@gustavolima007](https://github.com/gustavolima007)) — DBA Oracle/PostgreSQL. As regras vêm de incidente de produção, não de teoria.
