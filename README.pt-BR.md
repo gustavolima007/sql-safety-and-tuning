@@ -118,3 +118,7 @@ Gustavo Lima — dev e DBA. Escrita a partir de prática real de banco em empres
 ## Licença
 
 MIT
+
+## Version
+
+- **v1.0.0** — 2026-12-30
