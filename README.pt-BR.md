@@ -67,6 +67,7 @@ Detalhe, método e tabelas brutas: [benchmark-olist.md](benchmark-olist.md) · [
 
 ## Versões
 
+- **v1.2.2** — template de escrita segura aborta antes de qualquer escrita se a revalidação dentro da transação der erro, e restaura `LOCK_TIMEOUT`/`XACT_ABORT` capturados em toda saída (`TRY/CATCH`).
 - **v1.2.1** — READMEs enxutos (EN/PT), resumo de benchmark com números, detalhe linkado.
 - **v1.2.0** — versão da skill antes desta passada de docs; versão do README corrigida de v1.1.3.
 - **v1.1.3** — linha pública anterior.
