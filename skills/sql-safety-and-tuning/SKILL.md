@@ -42,15 +42,22 @@ never copy — when porting:
 Before any `UPDATE`/`DELETE`/`MERGE` runs, prove how many rows it touches:
 
 ```sql
--- Phase A: preview with the exact predicate. Freeze the keys to be approved
--- (temp table same session, or durable staging with a run id).
-SELECT id INTO approved_keys FROM orders
+-- Phase A: preview with the exact predicate. Freeze the keys AND the approved
+-- values of every predicate/sample column (temp table same session, or durable
+-- staging with a run id), so Phase B can detect any change since approval —
+-- including a sample row that changed but still satisfies the predicate.
+SELECT id, status AS approved_status, created_at AS approved_created_at
+INTO approved_keys FROM orders
 WHERE status = 'pending' AND created_at < DATE '2026-01-01';
 SELECT COUNT(*) FROM approved_keys;
 SELECT o.id, o.status, o.created_at FROM orders o
 JOIN approved_keys k ON k.id = o.id ORDER BY o.id LIMIT 20;
--- STOP: approval gate (below). Only then Phase B: the write, joining
--- approved_keys, revalidating under lock, asserting the rowcount.
+-- STOP: approval gate (below). Phase A ends here: never put Phase A and Phase B
+-- in one executable batch/script run, or the write runs before approval can
+-- happen. In T-SQL, terminate the Phase A batch with RETURN; and execute
+-- Phase B as a separate batch in the same session only after approval.
+-- Phase B: the write, joining approved_keys, revalidating the exact approved
+-- values under lock, asserting the rowcount.
 ```
 
 - **Ambiguous scope stops the write.** If the request could mean more than one
@@ -58,252 +65,182 @@ JOIN approved_keys k ON k.id = o.id ORDER BY o.id LIMIT 20;
   timezone? inclusive bounds?), or set of rows — "clean up the old ones", "fix
   the broken orders" — do not guess. Enumerate the plausible interpretations,
   count what each would touch, and get the intended scope confirmed. Restate it
-  as an explicit predicate, environment, cutoff, and exclusions; that
-  restatement is what the count and the write must match.
-- **Approval gate between preview and write.** Show the count, a sample of
-  actual rows (keys and columns that will change), the predicate, and the
-  environment, and get explicit approval *before* opening the write
-  transaction — never hold locks while waiting for a human. Approval binds to
-  that exact preview: if the count, sample, predicate, or key set changes after
-  approval, the approval is void; re-preview and re-approve. If you cannot
-  obtain the preview (no read access, unresolved dynamic SQL, unknown inputs),
-  stop and escalate instead of writing blind.
-- **Bind the write to the approved keys.** Freeze the approved primary keys at
-  preview time, record the approved count, and drive the write by joining to
-  that frozen set — never by re-running the predicate alone, which can match
-  rows inserted or changed after approval. Inside the transaction, lock and
-  revalidate every approved key against the predicate; if any is missing or no
-  longer qualifies, roll back and re-preview instead of writing a different
-  set. Rows arriving after the freeze are a new, separately approved run.
-- **Protect joined predicate inputs too.** Freezing target keys is not enough
-  when eligibility depends on joined tables: a lookup row changing between
-  preview and write changes what the approved keys mean. Capture the joined
-  input keys and values (or row versions) the predicate relied on, lock or
-  revalidate those inputs inside the write transaction in a consistent lock
-  order (same order every time, to avoid deadlocks), and abort if any changed.
-- **No `WHERE`, no run.** A write with no predicate is a full-table change; it
-  needs explicit confirmation that the whole table is intended, in writing.
-  `TRUNCATE`/`DROP TABLE` take no predicate — same gate, naming the object.
-- **Predicate must be selective and literal.** `WHERE 1=1`, `WHERE id > 0`, or a
-  variable that can be NULL are not predicates — they are accidents waiting for
-  a parameter.
-- **Expected vs. actual, with defined rowcount semantics.** Capture the
-  expected count inside the transaction, under locks holding the approved set
-  (a pre-`BEGIN` count can already be stale), capture the actual immediately
-  after the statement (`@@ROWCOUNT` is reset by the next statement; or use
-  `OUTPUT`/`RETURNING`), and roll back on mismatch. **Exclude no-ops**: engines
-  differ on matched vs. actually-changed rows (see dialect table), and writing
-  the value a row already has is a no-op some engines count and others don't —
-  a source of false mismatch rollbacks, or of claiming rows "changed" that
-  didn't. Exclude already-at-target rows with a NULL-safe inequality (`status IS NULL OR status <> 'archived'` when NULL rows should change, or `IS DISTINCT FROM` where supported; plain `<>` silently drops NULL rows, so decide NULL explicitly), or assert on
-  changed keys/old values from `OUTPUT`/`RETURNING`.
-- **Wrap in a transaction** when the engine allows it, verify, then commit.
-  Autocommit is how a typo becomes permanent. **But rollback does not undo
-  everything**: DDL in MySQL implicitly commits; `TRUNCATE`, sequences/identity
-  counters, triggers with external side effects, and non-transactional engines
-  or statements may survive a rollback. Verify per engine and statement before
-  relying on rollback; for DDL first take a verified backup/snapshot (or rename the object to a dated holding/backup name and keep it until the change is proven), verify the restore path before running,
-  name the exact object in the approval, and keep DDL out of the DML transaction.
-- **Batch large writes.** 1k–10k rows per batch with a throttle; one giant
-  statement holds locks, bloats undo/WAL, and cannot be stopped halfway.
-- **Idempotent or resumable.** Running the script twice must not double-apply
-  the change. Guard with the state you are changing (`AND status = 'pending'`).
+  as an explicit predicate ("`status='pending'` AND `created_at < 2026-01-01`
+  in `orders`, prod") before previewing.
+- **Approval gate.** Show the count and a sample of the affected rows and get
+  explicit approval before executing the write — even when the user asked for
+  the change. Approval covers the shown scope only; if the count, predicate,
+  or sample changes, re-approve. A dry run never authorizes the real run.
+- **Bind approval to the exact rows and values.** Between preview and write,
+  new rows can match the predicate and approved rows can change while still
+  matching it. Freeze the approved keys *and* the approved values of every
+  predicate/sample column in Phase A; in Phase B, revalidate under lock that
+  each row still holds exactly those values (not merely that it still
+  satisfies the predicate) and assert the affected rowcount equals the
+  approved count, else roll back and re-preview. State the isolation level
+  you rely on.
+- **Preview with the exact predicate** — same `WHERE`, same joins, same
+  parameters. A preview that approximates the write proves nothing.
+- **Bound the blast radius.** A count far above expectation is a stop signal,
+  not a rounding error. Large writes go in batches (Rule 3), never one
+  unbounded statement.
+- **Destructive verbs get extra scrutiny.** `DELETE` and `TRUNCATE` need the
+  count, the sample, and a stated recovery path (backup/snapshot/undo script)
+  before they run.
+- **No write without a `WHERE` unless the table is the target.** A full-table
+  `UPDATE`/`DELETE` must be intentional, stated, and approved as such.
 
-### SQL Server write template (Phase B, after approval)
+## Rule 2: Wrap writes in a transaction with a lock timeout
+
+- **Set a lock timeout first** (table above) so the statement fails fast
+  instead of queueing behind — or blocking — production traffic. State the
+  value; never rely on the engine default (SQL Server waits forever).
+- **Open an explicit transaction**, run the write, verify the affected
+  rowcount matches the approved count, then commit. On any mismatch, roll
+  back and investigate — do not "fix it forward" inside the same transaction.
+- **Rollback is not a universal undo.** DDL, implicit commits (MySQL/Oracle —
+  Oracle commits before *and* after DDL), non-transactional engines/tables,
+  sequence/identity consumption, and external side effects (triggers calling
+  out, linked servers, queues, files) survive a rollback. Capturing an
+  *actual* execution plan executes the statement, so it is not a safe preview
+  either — use the estimated plan. Never trial-run DDL or a write in
+  production relying on rollback to undo it; rehearse on a disposable
+  clone/snapshot, or state a verified restore/reverse path and get separate
+  approval. Keep DDL out of data-fix transactions.
+- **Caller-owned transactions (SQL Server).** If a caller (app, EF Core,
+  procedure) already opened the transaction, a nested `BEGIN TRAN` only bumps
+  `@@TRANCOUNT` and the inner `COMMIT` merely decrements it — it commits
+  nothing and releases no locks; a savepoint does not release locks either.
+  Batch locks are held until the outermost transaction ends. Refuse to run
+  batched writes inside a caller-owned transaction: either own the whole
+  transaction or move the batches outside it. Refuse implicit transactions
+  too (`SET IMPLICIT_TRANSACTIONS ON`): the preview `SELECT` opens a
+  transaction that keeps its locks after Phase B, so reject the session
+  before previewing when `(@@OPTIONS & 2) = 2`.
+- **Keep transactions short.** No user input, network calls, or sleeps inside
+  an open transaction. Preview and approval happen *before* `BEGIN`.
+- **Idempotency for re-runs.** A fix script that may run twice must be safe to
+  run twice: guard with the predicate (`WHERE status = 'pending'`), check
+  existence before insert, or record applied run ids. State what a second run
+  does.
+
+## Rule 3: Batch large writes
+
+- **Batch by key range** (e.g. 1,000–5,000 rows per batch — state the size and
+  why), committing between batches, with a short pause if the system is
+  latency-sensitive. One giant transaction bloats logs/undo and holds locks.
+- **Each batch re-checks the predicate** — rows may have changed since the
+  preview. Count rows per batch and stop if the total diverges from the
+  approved count beyond a stated tolerance.
+- **Backfills** follow the same rule: add the column nullable, backfill in
+  batches, then add constraints — never one statement over the whole table.
+
+## Rule 4: Tuning must not change results
+
+- **Prove equivalence.** Before/after row counts and a checksum or ordered
+  sample must match. "Faster" with different rows is a bug, not a tuning win.
+- **Read the actual plan** (`EXPLAIN ANALYZE`, actual execution plan) — but
+  remember it executes the statement (Rule 2); for writes/DDL use the
+  estimated plan or a clone. Confirm the plan changed the way you intended
+  (seek vs scan, join type, spills) instead of trusting wall-clock alone.
+- **Index changes are writes too.** Creating/dropping an index on a hot table
+  takes locks; use the engine's online/concurrent option where available and
+  state the lock impact and rollback (drop the index) before running it.
+- **Sargability:** don't wrap indexed columns in functions/casts in the
+  predicate; fix implicit conversions and parameter types instead.
+- **Statistics and hints last.** Update statistics before adding hints;
+  query hints are a documented last resort with an expiry note, not a fix.
+
+## Rule 5: EF Core writes follow the same rules
+
+- **`ExecuteUpdate`/`ExecuteDelete` bypass the change tracker** — no
+  interceptors, no concurrency tokens, no cascade behavior from EF. Preview
+  with the same LINQ predicate (`CountAsync` + sample), get approval, then
+  execute; assert the returned affected count.
+- **LINQ predicates translate** — check the generated SQL (`ToQueryString()`)
+  for the exact predicate, parameter types, and any client evaluation before
+  trusting the preview.
+- **Raw SQL** (`FromSqlRaw`/`ExecuteSqlRaw`) must be parameterized — never
+  string-interpolate user input. Same approval and rowcount rules apply.
+- **Transactions:** use EF's transaction APIs explicitly when combining
+  `SaveChanges` with bulk operations; state the isolation level. A
+  caller-owned EF transaction holds batch locks until it ends (Rule 2) —
+  do not batch inside it.
+
+## MERGE and upserts
+
+- **Duplicate source keys:** SQL Server raises error 8672 only when duplicate
+  source rows match the *same target row*. Duplicates whose key matches no
+  target row do not error — every copy takes the `WHEN NOT MATCHED` insert
+  path and inserts a duplicate. Deduplicate the source or pre-check *all*
+  source keys (`GROUP BY key HAVING COUNT(*) > 1`), matched or not, and
+  require a unique constraint/index on the target join key. Preview the
+  insert/update/delete counts per `WHEN` clause before executing.
+- Prefer the engine's native upsert (`ON CONFLICT`, `ON DUPLICATE KEY`) with
+  an explicit conflict target over hand-rolled check-then-insert, which races
+  under concurrency.
+
+## T-SQL template (adapt, don't copy blindly)
 
 ```sql
--- This template owns its transaction: refuse a caller-owned one, whose locks
--- would be held until the caller's outermost transaction ends.
-IF @@TRANCOUNT <> 0
-    THROW 50002, 'Refusing to run inside an existing transaction.', 1;
-DECLARE @PreviousXactAbort bit =
-    CASE WHEN (@@OPTIONS & 16384) <> 0 THEN 1 ELSE 0 END;
-DECLARE @PreviousLockTimeout int = @@LOCK_TIMEOUT;
-DECLARE @ApprovedCount int = 0; -- set from the approved preview
-DECLARE @LockedCount int, @ActualCount int;
-SET XACT_ABORT ON;
-SET LOCK_TIMEOUT 5000;
-BEGIN TRY
-    BEGIN TRAN;
-    SELECT @LockedCount = COUNT(*)
-    FROM dbo.Orders AS o WITH (UPDLOCK, HOLDLOCK)
-    JOIN #ApprovedKeys AS k ON k.Id = o.Id
-    WHERE o.CreatedAt < '2026-01-01'
-      AND (o.Status IS NULL OR o.Status <> N'archived');
-    IF @LockedCount <> @ApprovedCount
-        THROW 50001, 'Approved set changed; re-preview.', 1;
-    UPDATE o
-    SET Status = N'archived'
-    FROM dbo.Orders AS o
-    JOIN #ApprovedKeys AS k ON k.Id = o.Id
-    WHERE o.CreatedAt < '2026-01-01'
-      AND (o.Status IS NULL OR o.Status <> N'archived');
-    SET @ActualCount = @@ROWCOUNT;
-    IF @ActualCount <> @ApprovedCount
-        THROW 50003, 'Rowcount mismatch; rolling back.', 1;
-    COMMIT TRAN;
-    SET LOCK_TIMEOUT @PreviousLockTimeout;
-    IF @PreviousXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
-END TRY
-BEGIN CATCH
-    IF XACT_STATE() <> 0 ROLLBACK TRAN;
-    SET LOCK_TIMEOUT @PreviousLockTimeout;
-    IF @PreviousXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
-    THROW;
-END CATCH;
+SET LOCK_TIMEOUT 2000;
+-- Refuse caller-owned and implicit transactions: batch locks would be held
+-- until the outermost transaction ends, and an implicit transaction opened by
+-- the preview SELECT would keep its locks after Phase B.
+IF @@TRANCOUNT > 0 OR (@@OPTIONS & 2) = 2
+    THROW 51000, 'Caller-owned or implicit transaction: refusing to run.', 1;
+-- Phase A (separate batch, ends with RETURN;): freeze approved keys + values
+-- into #ApprovedKeys (Id, ApprovedStatus, ApprovedCreatedAt), show count and
+-- sample, get approval. Phase B below runs only after that approval, as its
+-- own batch in the same session — never in the same executable batch as A.
+DECLARE @ApprovedCount int = (SELECT COUNT(*) FROM #ApprovedKeys);
+BEGIN TRAN;
+DECLARE @StillValid int;
+SELECT @StillValid = COUNT(*) FROM dbo.Orders o WITH (UPDLOCK, HOLDLOCK)
+JOIN #ApprovedKeys k ON k.Id = o.Id
+WHERE o.Status = k.ApprovedStatus          -- exact approved values, not just
+  AND o.CreatedAt = k.ApprovedCreatedAt;   -- still satisfying the predicate
+IF @StillValid <> @ApprovedCount
+BEGIN ROLLBACK; THROW 51001, 'Approved rows changed; re-preview.', 1; END
+UPDATE o SET o.Status = 'archived' FROM dbo.Orders o
+JOIN #ApprovedKeys k ON k.Id = o.Id;
+IF @@ROWCOUNT <> @ApprovedCount
+BEGIN ROLLBACK; THROW 51002, 'Rowcount mismatch.', 1; END
+COMMIT;
 ```
-
-**NULL is a scope decision.** `Status <> 'archived'` silently drops `NULL` rows; the template includes them explicitly because only already-archived rows are excluded. If `NULL` must be excluded, write `o.Status IS NOT NULL AND ...`, and use identical NULL handling in preview, revalidation, and write (`IS DISTINCT FROM` where supported). Do not alias the `SET` target (`SET o.Status = ...` is invalid in several dialects): qualify predicates, not the assignment target. Restore session settings (`LOCK_TIMEOUT`, `XACT_ABORT`) on both commit and rollback paths, especially on pooled connections.
-
-- **EF Core bulk writes**: `ExecuteUpdate`/`ExecuteDelete` run as one SQL statement and bypass change tracking and the `SaveChanges` pipeline, so tracked-entity invariants do not protect you. Preview with the identical predicate (`CountAsync`, `ToQueryString`, or command logging), put soft-delete, tenant, and concurrency-token conditions explicitly in the predicate/setters, use an owned transaction when several statements must be atomic, and assert the returned affected-row count against the approved count. Do not assume a global query filter, interceptor, or cascade behavior covers a bulk statement — verify the generated SQL.
-- **MERGE**: preview each branch (`WHEN MATCHED`/`NOT MATCHED BY TARGET`/`NOT MATCHED BY SOURCE`) with a `SELECT` using the same join, and check duplicate join keys: a `MERGE` matching one target row from duplicate source rows fails — on SQL Server it raises error 8672, it does not silently pick a winner. Dedupe/aggregate the source to one row per target key first, and preview that uniqueness check.
-
-## Rule 2: Locks and blocking are part of the change
-
-- Before running, check who holds locks on the target and who is waiting
-  (`pg_stat_activity` / `pg_locks`, `SHOW ENGINE INNODB STATUS`,
-  `sys.dm_exec_requests` / `sys.dm_tran_locks`). A write that queues behind a
-  long transaction — and then blocks everything behind it — is an outage with
-  extra steps.
-- **Set an explicit lock timeout in the correct dialect and unit** (see table:
-  SQL Server milliseconds, PostgreSQL `lock_timeout`, MySQL seconds) so the
-  statement fails fast instead of piling up a queue.
-- **Capture the session settings you change, and restore them on every exit
-  path** — success, error, timeout, rollback. Record current values first
-  (`SHOW lock_timeout`, `@@LOCK_TIMEOUT`, the `@@OPTIONS` XACT_ABORT bit 16384, or equivalent), prefer
-  transaction-scoped settings (`SET LOCAL ...`), otherwise restore and verify
-  the original values before handing the session back; a pooled connection
-  returned with a 2s timeout (or timeouts disabled) silently changes the next
-  borrower's behavior.
-- **Lock timeouts fail the whole unit, cleanly.** On a lock timeout (SQL Server
-  1222, PostgreSQL `55P03`; deadlock 1205/`40P01` is a different error), roll
-  back if a transaction is still active, restore session settings, and
-  **rethrow the original error** — never swallow it, never commit partial work,
-  never retry in a tight loop. A retry is a new attempt of the whole unit:
-  bounded, with backoff, only if idempotent, and with fresh preview/approval if
-  the approved set may have changed.
-- **Caller-owned transactions (SQL Server especially).** `UPDLOCK`/`HOLDLOCK`
-  are held until the *outermost* transaction ends — not the batch, procedure,
-  or savepoint. Batching inside a caller-owned transaction does not release
-  locks between batches: they accumulate, blocking grows, escalation risk
-  rises. A procedure that does not own the transaction must not `COMMIT` or
-  `ROLLBACK` the caller's; use a savepoint for its own work, signal errors,
-  document the contract and lock lifetime, and refuse when called with
-  `@@TRANCOUNT > 0` if it was designed to batch. Real batching needs each batch
-  in its own transaction boundary owned by the batching code.
-- Keep transactions short. Never hold a transaction open across a network call,
-  a user prompt, an approval wait, or a sleep.
-- Adding an index to a hot table: use the concurrent/online variant
-  (`CREATE INDEX CONCURRENTLY`, `WITH (ONLINE = ON)`) and accept its
-  transaction restrictions.
-
-## Rule 3: Backfills are migrations of data — treat them that way
-
-- **Freeze the target keys before the first batch.** Materialize the primary
-  keys the confirmed predicate selects into a staging/temp table (with the run
-  id and the predicate that produced them), record the frozen count, and drive
-  every batch by joining to that frozen set. Do not re-evaluate the original
-  predicate per batch: the write mutates the columns the predicate reads,
-  concurrent inserts keep arriving, and timestamps move — so a re-evaluated
-  predicate silently changes scope mid-run, re-processes rows, or never
-  terminates. If a frozen row no longer qualifies when its batch runs, skip and
-  count it; do not substitute another row. Joined inputs that determined
-  eligibility get the same freeze/revalidate treatment as in Rule 1.
-- Write the backfill so it can be **stopped and resumed**: process in key
-  ranges over the frozen keys, track the last processed key, and make each
-  batch idempotent.
-- **Progress must be durable, not remembered.** Persist the checkpoint — run
-  id, last processed key, rows done/skipped/failed, batch count — in a table
-  (or other durable store), updated **in the same transaction as the batch it
-  describes**, so it can never claim work that rolled back or lose work that
-  committed. A log line, in-memory counter, or shell variable is not progress:
-  a crash, deploy, or connection drop must leave enough durable state to resume
-  exactly where the last committed batch ended. On resume, read the checkpoint
-  and reconcile it against the frozen key set before continuing.
-- Verify with counts before and after: rows needing the backfill, rows done,
-  rows remaining. The three numbers must reconcile.
-- Watch replication lag during large backfills; throttle or pause if replicas
-  fall behind the agreed budget.
-
-## Rule 4: Prove the plan, don't guess it
-
-- `EXPLAIN (ANALYZE, BUFFERS)` (or the engine's equivalent) on the real query
-  with realistic parameters — a plan for `id = 1` says nothing about the plan
-  for the tenant with 40% of the rows.
-- Look for: sequential scans on large tables, row estimates off by orders of
-  magnitude (stale statistics — `ANALYZE` before adding indexes), nested loops
-  over big inputs, sorts spilling to disk.
-- An index is not free: it slows every write and costs storage. Justify each
-  one with the query it serves; drop indexes nothing uses.
-- Beware parameter-sensitive plans: the same prepared statement can be fast
-  for one parameter and catastrophic for another.
-
-## Rule 5: Tuning must not change the result
-
-A rewrite that changes semantics is not tuning, it is a bug with better latency.
-This tuning scope is deliberately narrow — proving a faster query returns the
-*same* result — complementing, not duplicating, general performance skills.
-
-- **Compare the full result, not a summary of it.** Run the old and new query
-  over the same snapshot and diff the complete row sets in both directions
-  (`EXCEPT`/`MINUS` each way, or an equivalent full outer comparison), over
-  **every** output column. Matching row counts, matching `SUM`s, or matching
-  a `LIMIT 20` sample prove nothing: compensating errors keep totals equal
-  while individual rows differ. Account for what set operations hide —
-  duplicate multiplicity (grouped counts per row, or `EXCEPT ALL` where
-  supported), `NULL`s in every column, data types and collation, and row order
-  when the query has (or consumers assume) an `ORDER BY`. Any non-empty diff in
-  either direction blocks the change until explained as intended.
-- Classic semantic traps: `LEFT JOIN` + `WHERE` on the right table (silently
-  becomes `INNER`), `NOT IN` with NULLs (returns nothing), `COUNT(col)` vs
-  `COUNT(*)`, integer division, timezone-naive date truncation, `DISTINCT`
-  added to hide a join fan-out.
-- If the result *should* change, say so explicitly and get it reviewed as a
-  behavior change, not smuggled in as tuning.
 
 ## Anti-patterns
 
 - Running the write to "see how many rows it affects".
-- Guessing which rows an ambiguous request meant instead of confirming scope.
-- Opening the transaction (and taking locks) before preview approval.
-- Re-running the predicate at write time instead of binding to approved keys.
-- Freezing target keys but letting joined predicate inputs change unchecked.
-- Swallowing a lock timeout, committing partial work, or retrying in a tight loop.
-- Assuming rollback undoes DDL or non-transactional side effects on every engine.
-- Batching inside a caller-owned transaction and expecting locks to release.
-- Asserting rowcounts without defining matched vs. changed and excluding no-ops.
-- Copying lock-timeout/rowcount controls across dialects without translating semantics.
-- Re-evaluating a mutating predicate per batch instead of freezing the keys.
-- Keeping batch progress in memory or logs, so a crash restarts or skips work.
-- Leaving session timeout settings changed on a pooled connection.
-- Declaring two queries equivalent because counts or totals match.
-- `SELECT *` in production code paths; `ORDER BY RAND()`; functions on indexed
-  columns in `WHERE` (`WHERE DATE(created_at) = ...`) that defeat the index.
-- Offset pagination deep into a large table — use keyset pagination.
-- Fixing slowness with a bigger instance before looking at the plan.
+- Previewing with a different predicate than the write.
+- Phase A and Phase B in one executable batch, so the write runs before approval.
+- Running under `SET IMPLICIT_TRANSACTIONS ON`, leaving locks open after Phase B.
+- Revalidating only that rows still match the predicate, not their approved values.
+- Approving a count, then writing rows that were never in the preview.
+- One unbounded `UPDATE` over millions of rows in a single transaction.
+- Batching inside a caller-owned transaction and assuming locks release per batch.
+- Trial-running DDL or a write in production trusting rollback (or an actual
+  plan) to undo it.
+- `MERGE` from a source with duplicate keys and no unique constraint on the target.
+- Tuning by hint or rewrite without proving the result set is unchanged.
+- String-interpolated raw SQL in EF Core.
 
 ## Checklist
 
-- [ ] Engine/dialect named; every control in that dialect, correct units/semantics
-- [ ] Scope unambiguous and confirmed: table, environment, predicate, cutoff,
-      exclusions restated explicitly
-- [ ] Count and sample previewed; explicit approval before opening the transaction
-- [ ] Approval bound to the preview; any change to count/sample/keys voids it
-- [ ] Approved keys frozen; write joins the frozen set, revalidates under lock
-- [ ] Joined predicate inputs captured, locked/revalidated, consistent lock order
-- [ ] Expected rowcount defined (matched vs. changed), no-ops excluded,
-      actual captured immediately; mismatch rolls back
-- [ ] Rollback verified to cover every statement; DDL/non-transactional effects
-      have their own backup/rename plan
-- [ ] Caller-owned transaction contract and batch lock lifetime understood
-- [ ] Target keys frozen before batching; batches join the frozen set
-- [ ] Batches bounded, throttled, idempotent, and resumable
-- [ ] Progress checkpointed durably in the same transaction as each batch
-- [ ] Lock holders/waiters checked; explicit lock timeout set
-- [ ] On lock timeout: rollback, restore session, rethrow; bounded idempotent
-      retry only, with re-preview/re-approval if the set may have changed
-- [ ] Original session settings captured, restored, verified on every exit path
-- [ ] `EXPLAIN ANALYZE` with realistic parameters before/after
-- [ ] Full result comparison (both directions, all columns, duplicates,
-      NULLs, order) shows no unintended difference
-- [ ] Replication lag and write amplification considered
+- [ ] Engine/dialect named; controls written in that dialect.
+- [ ] Scope unambiguous; predicate restated explicitly.
+- [ ] Count and sample previewed with the exact predicate; approval obtained.
+- [ ] Phase A ends the batch (`RETURN;` in T-SQL); Phase B runs separately,
+      same session, only after approval.
+- [ ] Approved keys and predicate/sample values frozen; revalidated exactly
+      under lock; rowcount asserted.
+- [ ] Lock timeout set; explicit transaction; no caller-owned or implicit
+      transaction (`@@TRANCOUNT = 0`, `(@@OPTIONS & 2) = 0` on SQL Server).
+- [ ] Rollback limits stated (DDL/implicit commit/actual plan/side effects);
+      no production trial run relying on rollback.
+- [ ] Large writes batched by key range, predicate re-checked per batch.
+- [ ] `MERGE` source deduplicated (all keys, matched or not); unique
+      constraint on target join key; per-clause counts previewed.
+- [ ] Tuning proven result-preserving (counts/checksum/sample + plan).
+- [ ] EF Core: generated SQL checked; bulk ops previewed and count asserted.
+- [ ] Re-run behavior stated (idempotent or guarded).
