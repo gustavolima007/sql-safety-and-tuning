@@ -67,6 +67,7 @@ Details, method and raw tables: [benchmark-olist.md](benchmark-olist.md) · [ben
 
 ## Versions
 
+- **v1.2.4** — caller/implicit transaction refusal uses RAISERROR + RETURN before changing session settings, so it never aborts or dooms the caller's transaction.
 - **v1.2.3** — review fixes: PostgreSQL temp-table form, frozen-set sample, caller-transaction rejection without rollback, `SET LOCAL` after `BEGIN`, broken skill links removed, lock-timeout scope, EF interceptor types, conditional full-path tracing.
 - **v1.2.2** — safe-write template aborts before any write if in-transaction re-validation errors, and restores captured `LOCK_TIMEOUT`/`XACT_ABORT` on every exit path (`TRY/CATCH`).
 - **v1.2.1** — slimmed READMEs (EN/PT), benchmark summary with numbers, details linked.
