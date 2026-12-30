@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.1"
+  version: "1.2.2"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations — use database-migrations.
 ---
 
@@ -185,10 +185,15 @@ JOIN approved_keys k ON k.id = o.id ORDER BY o.id LIMIT 20;
 ## T-SQL template (adapt, don't copy blindly)
 
 ```sql
+-- Capture session settings before changing them; restore on every exit path.
+DECLARE @OrigLockTimeout int = @@LOCK_TIMEOUT;
+DECLARE @OrigXactAbort bit = CASE WHEN (@@OPTIONS & 16384) = 16384 THEN 1 ELSE 0 END;
 SET LOCK_TIMEOUT 2000;
+SET XACT_ABORT ON;
 -- Refuse caller-owned and implicit transactions: batch locks would be held
 -- until the outermost transaction ends, and an implicit transaction opened by
 -- the preview SELECT would keep its locks after Phase B.
+BEGIN TRY
 IF @@TRANCOUNT > 0 OR (@@OPTIONS & 2) = 2
     THROW 51000, 'Caller-owned or implicit transaction: refusing to run.', 1;
 -- Phase A (separate batch, ends with RETURN;): freeze approved keys + values
@@ -197,18 +202,29 @@ IF @@TRANCOUNT > 0 OR (@@OPTIONS & 2) = 2
 -- own batch in the same session — never in the same executable batch as A.
 DECLARE @ApprovedCount int = (SELECT COUNT(*) FROM #ApprovedKeys);
 BEGIN TRAN;
+-- Re-validate inside the transaction. If this errors (e.g. lock timeout),
+-- CATCH aborts before any write: never continue on stale Phase A state.
 DECLARE @StillValid int;
 SELECT @StillValid = COUNT(*) FROM dbo.Orders o WITH (UPDLOCK, HOLDLOCK)
 JOIN #ApprovedKeys k ON k.Id = o.Id
 WHERE o.Status = k.ApprovedStatus          -- exact approved values, not just
   AND o.CreatedAt = k.ApprovedCreatedAt;   -- still satisfying the predicate
 IF @StillValid <> @ApprovedCount
-BEGIN ROLLBACK; THROW 51001, 'Approved rows changed; re-preview.', 1; END
+THROW 51001, 'Approved rows changed; re-preview.', 1;
 UPDATE o SET o.Status = 'archived' FROM dbo.Orders o
 JOIN #ApprovedKeys k ON k.Id = o.Id;
 IF @@ROWCOUNT <> @ApprovedCount
-BEGIN ROLLBACK; THROW 51002, 'Rowcount mismatch.', 1; END
+THROW 51002, 'Rowcount mismatch.', 1;
 COMMIT;
+END TRY
+BEGIN CATCH
+    IF @@TRANCOUNT > 0 ROLLBACK;
+    SET LOCK_TIMEOUT @OrigLockTimeout;
+    IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
+    THROW;
+END CATCH;
+SET LOCK_TIMEOUT @OrigLockTimeout;
+IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
 ```
 
 ## Operational details that bite
