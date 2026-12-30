@@ -44,6 +44,10 @@ SELECT count(*) FROM orders WHERE status = 'pending' AND created_at < DATE '2026
 
 ## Benchmarks
 
+![Benchmark v1.2.0](assets/benchmark-v120.webp)
+
+![Benchmark bars v1.2.0](assets/benchmark-bars-v120.webp)
+
 - **Tarefas de agente:** 8 tarefas x 3 modelos = 24 execuções. Com a skill: **100% (8/8) em todos os modelos**. Sem: 75-87,5% (média 83,3%) — diferença de **+16,7 pp**; as falhas foram DML perigoso e tuning que mudou resultado.
 - **Dado real, zero erro:** backfills/migrações sobre **137.129 linhas** (28.972 + 99.441 + 8.716) terminaram com **0 erros**.
 - **Instacart (3.421.083 pedidos, 32.434.489 itens):** 4 consultas foram de **20.350,3 ms para 1,35 ms (-99,99%)**, checksum idêntico antes/depois. Filtros seletivos no Olist: **-46% a -99,9%**.
