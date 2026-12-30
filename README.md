@@ -125,6 +125,7 @@ MIT
 
 ## Version
 
+- **v1.1.3** (2026-12-30) - review hardening: DDL/cascade/range/collation/metadata-lock edge cases, exact counts, separate Phase A/B fences
 - **v1.1.2** (2026-12-30) — reject implicit transactions (`(@@OPTIONS & 2) = 2`) before preview; Phase A ends with `RETURN;` so Phase B cannot run before approval; freeze and revalidate the exact approved predicate/sample values, not just eligibility; rollback limits for DDL, implicit commits and actual-plan capture; caller-owned transaction locks clarified; deduplicate all `MERGE` source keys, including unmatched duplicates.
 - **v1.1.1** - 2026-12-30: 8 Copilot review fixes.
 - **v1.1.0** — 2026-12-30: ambiguous-scope stop; preview count/sample approval gate; writes bound to frozen approved keys with joined-input revalidation; full bidirectional result comparison; durable batch checkpoints; lock timeout with rollback, session restore, and rethrow; DDL/non-transactional rollback limits; SQL Server caller-owned transaction locks; matched-vs-changed/no-op rowcounts; per-dialect controls.

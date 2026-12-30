@@ -1,5 +1,7 @@
 ---
 name: sql-safety-and-tuning
+metadata:
+  version: "1.1.3"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations — use database-migrations.
 ---
 
@@ -222,6 +224,21 @@ COMMIT;
 - **EF Core:** put soft-delete, tenant, and concurrency-token conditions explicitly in bulk predicates; never materialize unbounded sets (`ToList`) to update row by row.
 - **Equivalence:** compare full results both directions (`EXCEPT`/`MINUS` each way, `EXCEPT ALL` for duplicate multiplicity), every column, NULLs, types/collation, and order where consumers assume it. Beware `LEFT JOIN` + `WHERE` on the right table, `NOT IN` with NULLs, `COUNT(col)` vs `COUNT(*)`, integer division, and `DISTINCT` hiding join fan-out.
 
+## Edge cases the gate must not miss
+
+- TRUNCATE/DROP/DDL cannot be constrained by frozen keys: separate approval naming object, row count/size, backup/rollback path and window; never present as key-scoped.
+- Parent DELETE: enumerate ON DELETE CASCADE/SET NULL/SET DEFAULT children from the FK catalog, preview per-child counts, include them in approval; @@ROWCOUNT/OUTPUT cover only parent rows.
+- Preview shows the exact operation and assignments (SET col = value/expression, DELETE target/predicate); approval binds to that text, any change re-previews.
+- Locking joined existing rows does not protect absence/range: use HOLDLOCK/serializable range locks or a unique constraint and re-check predicate count under lock; new matching rows abort.
+- Samples come from the frozen approved set (keys + approved values), never from re-reading live rows after freezing.
+- Phase A and Phase B are separate fences/batches with the approval gate between them; never one runnable block.
+- Pin database/server identity: approved keys survive a session database switch, so re-check DB_NAME() every Phase B batch and abort on mismatch.
+- Exact value comparison must defeat case-insensitive collation and trailing spaces: binary collation (Latin1_General_BIN2) plus DATALENGTH, or compare Phase A hashes.
+- A lock timeout cancelling revalidation must never continue on a stale validity flag: SET XACT_ABORT ON / TRY-CATCH rolls back and rethrows.
+- Affected count must match the approved count exactly; no tolerance band, any deviation re-previews and re-approves.
+- MySQL ON DUPLICATE KEY UPDATE fires on any unique index (no conflict target): enumerate all unique indexes and preview which each row collides with.
+- MySQL innodb_lock_wait_timeout bounds InnoDB row locks only; metadata locks need lock_wait_timeout (seconds). Capture and restore both.
+- Alias scope by engine: MySQL 8.0.19+ INSERT ... AS new ... SET col = new.col is valid with unqualified SET target; do not copy that form to SQL Server/PostgreSQL.
 ## Anti-patterns
 
 - Running the write to "see how many rows it affects".
