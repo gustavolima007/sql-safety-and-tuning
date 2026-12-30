@@ -67,6 +67,7 @@ Details, method and raw tables: [benchmark-olist.md](benchmark-olist.md) · [ben
 
 ## Versions
 
+- **v1.2.2** — safe-write template aborts before any write if in-transaction re-validation errors, and restores captured `LOCK_TIMEOUT`/`XACT_ABORT` on every exit path (`TRY/CATCH`).
 - **v1.2.1** — slimmed READMEs (EN/PT), benchmark summary with numbers, details linked.
 - **v1.2.0** — skill version before this docs pass; README version corrected from v1.1.3.
 - **v1.1.3** — previous public release line.
