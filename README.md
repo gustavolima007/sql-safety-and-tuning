@@ -4,6 +4,8 @@
 
 **English** | [Português](README.pt-BR.md)
 
+[![Listed in Awesome Agent Skills](https://sagargupta.online/awesome-skills/badge.svg)](https://github.com/Sagargupta16/awesome-skills)
+
 **The DBA skill that doesn't let an agent take production down.**
 
 A skill for AI agents (Codex, Claude Code, Copilot and the like) that write, review or execute SQL. Most database incidents aren't exotic: they're an `UPDATE` without `WHERE`, a `DELETE` that grabbed too many rows, or a "tuning" change that got fast by changing the result. And it's not only about `UPDATE` without `WHERE`: it also hunts bad or missing indexes and tunes slow `SELECT`, CTE and JOIN queries — measuring before and after, without changing the result.
