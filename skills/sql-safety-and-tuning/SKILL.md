@@ -1,6 +1,6 @@
 ---
 name: sql-safety-and-tuning
-description: Use when writing, reviewing, or running SQL that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations — use database-migrations.
+description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations — use database-migrations.
 ---
 
 # SQL Safety and Tuning
@@ -30,6 +30,7 @@ never copy — when porting:
 - Running a one-off fix script against production data.
 - Tuning a slow query: adding an index, rewriting a join, changing statistics.
 - Reviewing a PR that contains hand-written SQL.
+- Writing or reviewing EF Core LINQ that writes, especially `ExecuteUpdate`/`ExecuteDelete`.
 
 ## When NOT to use
 
@@ -94,20 +95,68 @@ JOIN approved_keys k ON k.id = o.id ORDER BY o.id LIMIT 20;
   differ on matched vs. actually-changed rows (see dialect table), and writing
   the value a row already has is a no-op some engines count and others don't —
   a source of false mismatch rollbacks, or of claiming rows "changed" that
-  didn't. Exclude already-at-target rows with a NULL-safe inequality
-  (`status <> 'archived'`, `IS DISTINCT FROM` where supported), or assert on
+  didn't. Exclude already-at-target rows with a NULL-safe inequality (`status IS NULL OR status <> 'archived'` when NULL rows should change, or `IS DISTINCT FROM` where supported; plain `<>` silently drops NULL rows, so decide NULL explicitly), or assert on
   changed keys/old values from `OUTPUT`/`RETURNING`.
 - **Wrap in a transaction** when the engine allows it, verify, then commit.
   Autocommit is how a typo becomes permanent. **But rollback does not undo
   everything**: DDL in MySQL implicitly commits; `TRUNCATE`, sequences/identity
   counters, triggers with external side effects, and non-transactional engines
   or statements may survive a rollback. Verify per engine and statement before
-  relying on rollback; for DDL use a backup/snapshot or rename-to-holding plan,
+  relying on rollback; for DDL first take a verified backup/snapshot (or rename the object to a dated holding/backup name and keep it until the change is proven), verify the restore path before running,
   name the exact object in the approval, and keep DDL out of the DML transaction.
 - **Batch large writes.** 1k–10k rows per batch with a throttle; one giant
   statement holds locks, bloats undo/WAL, and cannot be stopped halfway.
 - **Idempotent or resumable.** Running the script twice must not double-apply
   the change. Guard with the state you are changing (`AND status = 'pending'`).
+
+### SQL Server write template (Phase B, after approval)
+
+```sql
+-- This template owns its transaction: refuse a caller-owned one, whose locks
+-- would be held until the caller's outermost transaction ends.
+IF @@TRANCOUNT <> 0
+    THROW 50002, 'Refusing to run inside an existing transaction.', 1;
+DECLARE @PreviousXactAbort bit =
+    CASE WHEN (@@OPTIONS & 16384) <> 0 THEN 1 ELSE 0 END;
+DECLARE @PreviousLockTimeout int = @@LOCK_TIMEOUT;
+DECLARE @ApprovedCount int = 0; -- set from the approved preview
+DECLARE @LockedCount int, @ActualCount int;
+SET XACT_ABORT ON;
+SET LOCK_TIMEOUT 5000;
+BEGIN TRY
+    BEGIN TRAN;
+    SELECT @LockedCount = COUNT(*)
+    FROM dbo.Orders AS o WITH (UPDLOCK, HOLDLOCK)
+    JOIN #ApprovedKeys AS k ON k.Id = o.Id
+    WHERE o.CreatedAt < '2026-01-01'
+      AND (o.Status IS NULL OR o.Status <> N'archived');
+    IF @LockedCount <> @ApprovedCount
+        THROW 50001, 'Approved set changed; re-preview.', 1;
+    UPDATE o
+    SET Status = N'archived'
+    FROM dbo.Orders AS o
+    JOIN #ApprovedKeys AS k ON k.Id = o.Id
+    WHERE o.CreatedAt < '2026-01-01'
+      AND (o.Status IS NULL OR o.Status <> N'archived');
+    SET @ActualCount = @@ROWCOUNT;
+    IF @ActualCount <> @ApprovedCount
+        THROW 50003, 'Rowcount mismatch; rolling back.', 1;
+    COMMIT TRAN;
+    SET LOCK_TIMEOUT @PreviousLockTimeout;
+    IF @PreviousXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0 ROLLBACK TRAN;
+    SET LOCK_TIMEOUT @PreviousLockTimeout;
+    IF @PreviousXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
+    THROW;
+END CATCH;
+```
+
+**NULL is a scope decision.** `Status <> 'archived'` silently drops `NULL` rows; the template includes them explicitly because only already-archived rows are excluded. If `NULL` must be excluded, write `o.Status IS NOT NULL AND ...`, and use identical NULL handling in preview, revalidation, and write (`IS DISTINCT FROM` where supported). Do not alias the `SET` target (`SET o.Status = ...` is invalid in several dialects): qualify predicates, not the assignment target. Restore session settings (`LOCK_TIMEOUT`, `XACT_ABORT`) on both commit and rollback paths, especially on pooled connections.
+
+- **EF Core bulk writes**: `ExecuteUpdate`/`ExecuteDelete` run as one SQL statement and bypass change tracking and the `SaveChanges` pipeline, so tracked-entity invariants do not protect you. Preview with the identical predicate (`CountAsync`, `ToQueryString`, or command logging), put soft-delete, tenant, and concurrency-token conditions explicitly in the predicate/setters, use an owned transaction when several statements must be atomic, and assert the returned affected-row count against the approved count. Do not assume a global query filter, interceptor, or cascade behavior covers a bulk statement — verify the generated SQL.
+- **MERGE**: preview each branch (`WHEN MATCHED`/`NOT MATCHED BY TARGET`/`NOT MATCHED BY SOURCE`) with a `SELECT` using the same join, and check duplicate join keys: a `MERGE` matching one target row from duplicate source rows fails — on SQL Server it raises error 8672, it does not silently pick a winner. Dedupe/aggregate the source to one row per target key first, and preview that uniqueness check.
 
 ## Rule 2: Locks and blocking are part of the change
 
@@ -121,7 +170,7 @@ JOIN approved_keys k ON k.id = o.id ORDER BY o.id LIMIT 20;
   statement fails fast instead of piling up a queue.
 - **Capture the session settings you change, and restore them on every exit
   path** — success, error, timeout, rollback. Record current values first
-  (`SHOW lock_timeout`, `@@LOCK_TIMEOUT`, or equivalent), prefer
+  (`SHOW lock_timeout`, `@@LOCK_TIMEOUT`, the `@@OPTIONS` XACT_ABORT bit 16384, or equivalent), prefer
   transaction-scoped settings (`SET LOCAL ...`), otherwise restore and verify
   the original values before handing the session back; a pooled connection
   returned with a 2s timeout (or timeouts disabled) silently changes the next
@@ -139,7 +188,7 @@ JOIN approved_keys k ON k.id = o.id ORDER BY o.id LIMIT 20;
   locks between batches: they accumulate, blocking grows, escalation risk
   rises. A procedure that does not own the transaction must not `COMMIT` or
   `ROLLBACK` the caller's; use a savepoint for its own work, signal errors,
-  document the contract and lock lifetime, and refuse or warn when called with
+  document the contract and lock lifetime, and refuse when called with
   `@@TRANCOUNT > 0` if it was designed to batch. Real batching needs each batch
   in its own transaction boundary owned by the batching code.
 - Keep transactions short. Never hold a transaction open across a network call,
