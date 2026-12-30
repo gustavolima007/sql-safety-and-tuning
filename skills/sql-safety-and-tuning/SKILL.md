@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.1.3"
+  version: "1.2.0"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations — use database-migrations.
 ---
 
@@ -255,6 +255,26 @@ COMMIT;
 - Tuning by hint or rewrite without proving the result set is unchanged.
 - String-interpolated raw SQL in EF Core.
 
+## Verify the target environment before writing SQL/PL/SQL
+
+Code and migrations describe the intended schema; the target environment is what will actually run. Before proposing SQL or PL/SQL, check the real objects there — not only in the repository:
+
+- **Columns and types** of every table/view involved (names, nullability, length/precision). Do not assume a column exists because the model or a migration mentions it.
+- **Real signatures** of called procedures/functions/packages: parameter names, order, types, defaults and return type.
+- **Object validity**: involved objects must not be `INVALID`; check their dependencies, including remote objects reached through database links, whose shape this environment does not control.
+- In Oracle these live in `USER_TAB_COLUMNS`, `USER_ARGUMENTS`, `USER_OBJECTS` (`STATUS`) and `USER_DEPENDENCIES`; use the equivalent catalog views on other engines.
+
+Record any divergence between the target environment and the code/migration and resolve it before continuing — it is a finding, not a detail to work around silently. With no access to the target environment, state each assumption explicitly as **pending verification**; never present it as checked.
+
+## Performance: trace browser to source before tuning
+
+A slow screen is rarely just a slow query. Before optimizing any single layer, trace the whole path — browser/render, network, API, ORM, query, database — and find where the time actually goes:
+
+1. **Filters, pagination, cache, export**: compare what is requested with what is used. Check that filters reach the query, pagination limits rows at the source (not after loading everything), cache keys/TTL match the data's freshness needs, and export does not silently reuse screen pagination or load an unbounded set — its limit must be declared.
+2. **Classify every number** as a **limit** (a configured cap), an **estimate** (planner/row-count guess) or a **measurement** (observed time/rows). Never present an estimate as a measurement.
+3. **Use existing telemetry first** (logs, traces, metrics, query stats) before adding new instrumentation.
+4. **Tuning must return equal results**: same input produces the same rows, order and totals before and after. A faster query returning different data is a regression, not an optimization — prove equality on a representative sample.
+
 ## Checklist
 
 - [ ] Engine/dialect named; controls written in that dialect.
@@ -274,3 +294,5 @@ COMMIT;
 - [ ] Tuning proven result-preserving (counts/checksum/sample + plan).
 - [ ] EF Core: generated SQL checked; bulk ops previewed and count asserted.
 - [ ] Re-run behavior stated (idempotent or guarded).
+- [ ] Target environment verified: columns/types, PL/SQL signatures, object validity and remote dependencies; unverified assumptions declared pending.
+- [ ] Performance traced browser to source; filters/pagination/cache/export checked; numbers classified as limit/estimate/measurement; tuning returns equal results.
