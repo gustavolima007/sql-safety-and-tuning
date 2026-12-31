@@ -67,6 +67,8 @@ Details, method and raw tables: [benchmark-olist.md](benchmark-olist.md) · [ben
 
 ## Versions
 
+- **v1.2.6** — MySQL upsert affected-rows counts spelled out (insert 1, update to new values 2, set to current values 0 unless CLIENT_FOUND_ROWS).
+- **v1.2.5** — review fixes from the awesome-copilot submission.
 - **v1.2.4** — caller/implicit transaction refusal uses RAISERROR + RETURN before changing session settings, so it never aborts or dooms the caller's transaction.
 - **v1.2.3** — review fixes: PostgreSQL temp-table form, frozen-set sample, caller-transaction rejection without rollback, `SET LOCAL` after `BEGIN`, broken skill links removed, lock-timeout scope, EF interceptor types, conditional full-path tracing.
 - **v1.2.2** — safe-write template aborts before any write if in-transaction re-validation errors, and restores captured `LOCK_TIMEOUT`/`XACT_ABORT` on every exit path (`TRY/CATCH`).
