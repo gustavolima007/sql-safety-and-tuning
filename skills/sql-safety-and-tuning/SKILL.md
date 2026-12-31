@@ -346,13 +346,13 @@ A slow screen is rarely just a slow query. When the request path is in scope, tr
 - [ ] Count and sample previewed with the exact predicate; approval obtained.
 - [ ] Phase A ends the batch (`RETURN;` in T-SQL); Phase B runs separately,
       same session, only after approval.
-- [ ] Approved keys and predicate/sample values frozen; revalidated exactly
+- [ ] Approved keys, server/database identity, and predicate/sample values frozen; revalidated exactly
       under lock; rowcount asserted.
 - [ ] Lock timeout set; explicit transaction; transaction-state guard repeated at the start of every Phase B batch, before session settings or `BEGIN TRAN` (no caller-owned or implicit
       transaction (`@@TRANCOUNT = 0`, `(@@OPTIONS & 2) = 0` on SQL Server).
 - [ ] Rollback limits stated (DDL/implicit commit/actual plan/side effects);
       no production trial run relying on rollback.
-- [ ] Large writes batched by key range, predicate re-checked per batch.
+- [ ] Large writes batched by key range over frozen keys; transaction-state and approved-identity guards repeated per batch; checkpoint persisted with each batch.
 - [ ] `MERGE` source deduplicated (all keys, matched or not); unique
       constraint on target join key; per-clause counts previewed.
 - [ ] Tuning proven result-preserving (counts/checksum/sample + plan).
