@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.8"
+  version: "1.2.9"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
 ---
 
@@ -146,8 +146,13 @@ SELECT id, approved_status, approved_created_at FROM approved_keys ORDER BY id L
 
 ## Rule 4: Tuning must not change results
 
-- **Prove equivalence.** Before/after row counts and a checksum or ordered
-  sample must match. "Faster" with different rows is a bug, not a tuning win.
+- **Prove equivalence.** Compare the full before/after results in both
+  directions (`EXCEPT`/`MINUS` each way, `EXCEPT ALL` where duplicates
+  matter), every column, NULLs, types/collation, and order where consumers
+  assume it. Row counts, a checksum, or an ordered sample are only a quick
+  screen — they can match while rows differ, so they never prove
+  equivalence on their own. "Faster" with different rows is a bug, not a
+  tuning win.
 - **Read the actual plan** (`EXPLAIN ANALYZE`, actual execution plan) — but
   remember it executes the statement (Rule 2); for writes/DDL use the
   estimated plan or a clone. Confirm the plan changed the way you intended
@@ -187,9 +192,11 @@ SELECT id, approved_status, approved_created_at FROM approved_keys ORDER BY id L
   source keys (`GROUP BY key HAVING COUNT(*) > 1`), matched or not, and
   require a unique constraint/index on the target join key. Preview the
   insert/update/delete counts per `WHEN` clause before executing.
-- Prefer the engine's native upsert (`ON CONFLICT`, `ON DUPLICATE KEY`) with
-  an explicit conflict target over hand-rolled check-then-insert, which races
-  under concurrency.
+- Prefer the engine's native upsert over hand-rolled check-then-insert,
+  which races under concurrency. Where the engine supports a conflict
+  target (PostgreSQL `ON CONFLICT (key)`), name it explicitly. MySQL
+  `ON DUPLICATE KEY UPDATE` has no conflict target — it fires on any unique
+  index — so enumerate every unique index first (see Edge cases).
 
 ## T-SQL template (adapt, don't copy blindly)
 
@@ -223,17 +230,22 @@ BEGIN
     RAISERROR(N'Caller-owned or implicit transaction: refusing to run.', 16, 1);
     RETURN;
 END;
--- Revalidate the approved identity before changing session settings or
--- beginning the transaction. A context change between approval and Phase B
--- (USE, a reconnect to another database, a pool handing back a session in
--- a different database) must abort: #ApprovedKeys alone does not pin the
--- target, and its keys can match rows in the wrong database. A reconnect
--- also loses the frozen temp tables: restart from Phase A.
-IF NOT EXISTS (SELECT 1 FROM #ApprovedIdentity
-    WHERE ServerName = @@SERVERNAME AND DatabaseName = DB_NAME()
-      AND DatabaseId = DB_ID())
+-- Re-validate the approved database identity in EVERY Phase B batch, before
+-- changing settings or beginning the transaction: #ApprovedKeys survives a
+-- database-context change in the same session, but dbo.Orders would then
+-- resolve in the wrong database (or, after a reconnect, on the wrong server).
+IF OBJECT_ID('tempdb..#ApprovedIdentity') IS NULL
 BEGIN
-    RAISERROR(N'Approved identity mismatch: refusing to run.', 16, 1);
+    RAISERROR(N'No approved database identity frozen in Phase A; refusing to write.', 16, 1);
+    RETURN;
+END;
+IF (SELECT COUNT(*) FROM #ApprovedIdentity) <> 1
+   OR NOT EXISTS (SELECT 1 FROM #ApprovedIdentity
+                  WHERE CAST(ServerName AS varbinary(max)) = CAST(@@SERVERNAME AS varbinary(max))
+                    AND CAST(DatabaseName AS varbinary(max)) = CAST(DB_NAME() AS varbinary(max))
+                    AND DatabaseId = DB_ID())
+BEGIN
+    RAISERROR(N'Live server/database does not match the identity approved in Phase A; refusing to write.', 16, 1);
     RETURN;
 END;
 -- Capture session settings before changing them; restore on every exit path.
@@ -255,7 +267,7 @@ WHERE CAST(o.Status AS varbinary(max)) = CAST(k.ApprovedStatus AS varbinary(max)
   AND o.CreatedAt = k.ApprovedCreatedAt;   -- still satisfying the predicate
 IF @StillValid <> @ApprovedCount
 THROW 51001, 'Approved rows changed; re-preview.', 1;
-UPDATE o SET o.Status = 'archived' FROM dbo.Orders o
+UPDATE o SET Status = 'archived' FROM dbo.Orders o
 JOIN #ApprovedKeys k ON k.Id = o.Id;
 IF @@ROWCOUNT <> @ApprovedCount
 THROW 51002, 'Rowcount mismatch.', 1;
@@ -263,17 +275,17 @@ COMMIT;
 END TRY
 BEGIN CATCH
     IF @@TRANCOUNT > 0 ROLLBACK;
-    SET LOCK_TIMEOUT @OrigLockTimeout;
+    SET LOCK_TIMEOUT -1; -- restore: write the captured @OrigLockTimeout value here as a literal (SET LOCK_TIMEOUT does not accept a variable, and a SET inside dynamic SQL does not persist to the session); -1 is the default
     IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
     THROW;
 END CATCH;
-SET LOCK_TIMEOUT @OrigLockTimeout;
+SET LOCK_TIMEOUT -1; -- restore: write the captured @OrigLockTimeout value here as a literal (SET LOCK_TIMEOUT does not accept a variable, and a SET inside dynamic SQL does not persist to the session); -1 is the default
 IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
 ```
 
 ## Operational details that bite
 
-- **Session settings:** capture what you change (`LOCK_TIMEOUT`, `XACT_ABORT` via the `@@OPTIONS` bit 16384, `lock_timeout`) and restore it on every exit path — success, error, timeout, rollback — especially on pooled connections. Prefer transaction-scoped settings (`SET LOCAL`) where supported.
+- **Session settings:** capture what you change (`LOCK_TIMEOUT`, `XACT_ABORT` via the `@@OPTIONS` bit 16384, `lock_timeout`) and restore it on every exit path — success, error, timeout, rollback — especially on pooled connections. Prefer transaction-scoped settings (`SET LOCAL`) where supported. `SET LOCK_TIMEOUT` takes a literal only — restore the captured value by writing it as a literal, never as a variable or via dynamic SQL (a SET inside dynamic SQL does not persist to the session).
 - **Lock timeouts fail cleanly:** on timeout (SQL Server 1222, PostgreSQL `55P03`; deadlock 1205/`40P01` is different), roll back if a transaction is still active, restore session settings, and rethrow the original error. Never swallow it, commit partial work, or retry in a tight loop; a retry is a new attempt with re-preview/re-approval if anything changed.
 - **NULL is a scope decision:** `Status <> 'archived'` silently drops `NULL` rows as UNKNOWN. Decide explicitly — `(Status IS NULL OR Status <> 'archived')` or `IS NOT NULL AND ...` — and use identical NULL handling in preview, revalidation, and write (`IS DISTINCT FROM` where supported). Do not alias the `SET` target.
 - **Rowcount semantics:** capture the expected count inside the transaction under lock and the actual immediately after the statement (`@@ROWCOUNT` resets on the next statement; or `OUTPUT`/`RETURNING`). Exclude no-ops so matched-vs-changed semantics cannot cause false mismatches.
@@ -355,7 +367,7 @@ A slow screen is rarely just a slow query. When the request path is in scope, tr
 - [ ] Large writes batched by key range over frozen keys; transaction-state and approved-identity guards repeated per batch; checkpoint persisted with each batch.
 - [ ] `MERGE` source deduplicated (all keys, matched or not); unique
       constraint on target join key; per-clause counts previewed.
-- [ ] Tuning proven result-preserving (counts/checksum/sample + plan).
+- [ ] Tuning proven result-preserving (full both-directions comparison + plan; counts/checksum/sample are only a screen).
 - [ ] EF Core: generated SQL checked; bulk ops previewed and count asserted.
 - [ ] Re-run behavior stated (idempotent or guarded).
 - [ ] Target environment verified: columns/types, PL/SQL signatures, object validity and remote dependencies; unverified assumptions declared pending.
