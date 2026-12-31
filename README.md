@@ -67,6 +67,7 @@ Details, method and raw tables: [benchmark-olist.md](benchmark-olist.md) · [ben
 
 ## Versions
 
+- **v1.2.10** — lock timeout: only an infinite wait is tightened and restored; a finite session timeout is kept as the caller's policy instead of being overwritten with -1.
 - **v1.2.9** — valid T-SQL template (unqualified SET target; `SET LOCK_TIMEOUT` restored as a literal, not a variable), equivalence proven by full both-directions comparison (counts/checksum/sample are only a screen), and MySQL upsert has no conflict target.
 - **v1.2.8** — approved server/database identity frozen in Phase A and revalidated at the start of every Phase B batch; a context change or reconnect aborts.
 - **v1.2.7** — transaction-state guard (`@@TRANCOUNT` + implicit transactions) repeated at the start of every Phase B batch, before session settings or `BEGIN TRAN`.
