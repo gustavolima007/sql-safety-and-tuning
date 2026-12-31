@@ -1,7 +1,7 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.7"
+  version: "1.2.8"
 description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
 ---
 
@@ -206,7 +206,11 @@ BEGIN
 END;
 -- Phase A runs here as its own batch and ends with RETURN; (freeze +
 -- preview + approval). Phase B is a
--- separate batch in the same session, run only after approval.
+-- separate batch in the same session, run only after approval. Phase A also freezes the approved identity
+-- alongside #ApprovedKeys, exactly one row from the preview context:
+CREATE TABLE #ApprovedIdentity (ServerName sysname, DatabaseName sysname,
+    DatabaseId int); INSERT INTO #ApprovedIdentity
+    VALUES (@@SERVERNAME, DB_NAME(), DB_ID());
 RETURN;
 -- Phase B batch: repeat the guard at the very start of EVERY Phase B
 -- batch, immediately before changing session settings or beginning the
@@ -217,6 +221,19 @@ RETURN;
 IF @@TRANCOUNT > 0 OR (@@OPTIONS & 2) = 2
 BEGIN
     RAISERROR(N'Caller-owned or implicit transaction: refusing to run.', 16, 1);
+    RETURN;
+END;
+-- Revalidate the approved identity before changing session settings or
+-- beginning the transaction. A context change between approval and Phase B
+-- (USE, a reconnect to another database, a pool handing back a session in
+-- a different database) must abort: #ApprovedKeys alone does not pin the
+-- target, and its keys can match rows in the wrong database. A reconnect
+-- also loses the frozen temp tables: restart from Phase A.
+IF NOT EXISTS (SELECT 1 FROM #ApprovedIdentity
+    WHERE ServerName = @@SERVERNAME AND DatabaseName = DB_NAME()
+      AND DatabaseId = DB_ID())
+BEGIN
+    RAISERROR(N'Approved identity mismatch: refusing to run.', 16, 1);
     RETURN;
 END;
 -- Capture session settings before changing them; restore on every exit path.
@@ -294,6 +311,8 @@ IF @OrigXactAbort = 1 SET XACT_ABORT ON; ELSE SET XACT_ABORT OFF;
 - Batching inside a caller-owned transaction and assuming locks release per batch.
 - Checking the transaction state only before Phase A, then running Phase B
   batches without repeating the guard.
+- Approving in one database, then running Phase B after a context change
+  or reconnect without revalidating server/database identity.
 - Trial-running DDL or a write in production trusting rollback (or an actual
   plan) to undo it.
 - `MERGE` from a source with duplicate keys and no unique constraint on the target.
