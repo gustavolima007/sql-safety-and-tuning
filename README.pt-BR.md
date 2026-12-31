@@ -67,6 +67,7 @@ Detalhe, método e tabelas brutas: [benchmark-olist.md](benchmark-olist.md) · [
 
 ## Versões
 
+- **v1.2.12** — modo incidente: avaliar o custo do rollback (volume undo/WAL, duração, locks mantidos) antes de encerrar bloqueador idle ou ativo; cada lote conferido contra sua fatia esperada, nunca contra o total aprovado.
 - **v1.2.11** — modo incidente (bloqueador primeiro, cancelar antes de matar) e padrão reproduzível de benchmark em [`benchmark/README.md`](benchmark/README.md); sem nova execução.
 - **v1.2.10** — lock timeout: só a espera infinita é apertada e restaurada; timeout finito da sessão é mantido como política do chamador, sem sobrescrever com -1.
 - **v1.2.9** — template T-SQL válido (SET sem alias; `SET LOCK_TIMEOUT` restaurado como literal, não variável), equivalência provada por comparação completa nos dois sentidos (contagem/checksum/amostra são só triagem) e upsert no MySQL sem conflict target.
