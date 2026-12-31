@@ -67,6 +67,8 @@ Detalhe, método e tabelas brutas: [benchmark-olist.md](benchmark-olist.md) · [
 
 ## Versões
 
+- **v1.2.6** — contagem de linhas afetadas do upsert no MySQL detalhada (inserção 1, atualização para valores novos 2, mesmos valores 0, salvo CLIENT_FOUND_ROWS).
+- **v1.2.5** — correções de revisão da submissão ao awesome-copilot.
 - **v1.2.4** — rejeição de transação do chamador/implicit usa RAISERROR + RETURN antes de mudar settings da sessão, sem abortar nem condenar a transação do chamador.
 - **v1.2.3** — correções de review: forma de temp table no PostgreSQL, sample do conjunto aprovado congelado, rejeição de transação do chamador sem rollback, `SET LOCAL` após `BEGIN`, links quebrados removidos, escopo do lock timeout, tipos de interceptor do EF, tracing de caminho completo condicional.
 - **v1.2.2** — template de escrita segura aborta antes de qualquer escrita se a revalidação dentro da transação der erro, e restaura `LOCK_TIMEOUT`/`XACT_ABORT` capturados em toda saída (`TRY/CATCH`).
