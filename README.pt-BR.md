@@ -67,6 +67,7 @@ Detalhe, método e tabelas brutas: [benchmark-olist.md](benchmark-olist.md) · [
 
 ## Versões
 
+- **v1.2.7** — guarda de estado de transação (`@@TRANCOUNT` + implicit transactions) repetida no início de cada batch da Phase B, antes de session settings ou `BEGIN TRAN`.
 - **v1.2.6** — contagem de linhas afetadas do upsert no MySQL detalhada (inserção 1, atualização para valores novos 2, mesmos valores 0, salvo CLIENT_FOUND_ROWS).
 - **v1.2.5** — correções de revisão da submissão ao awesome-copilot.
 - **v1.2.4** — rejeição de transação do chamador/implicit usa RAISERROR + RETURN antes de mudar settings da sessão, sem abortar nem condenar a transação do chamador.
