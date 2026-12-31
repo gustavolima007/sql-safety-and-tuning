@@ -67,6 +67,7 @@ Details, method and raw tables: [benchmark-olist.md](benchmark-olist.md) · [ben
 
 ## Versions
 
+- **v1.2.8** — approved server/database identity frozen in Phase A and revalidated at the start of every Phase B batch; a context change or reconnect aborts.
 - **v1.2.7** — transaction-state guard (`@@TRANCOUNT` + implicit transactions) repeated at the start of every Phase B batch, before session settings or `BEGIN TRAN`.
 - **v1.2.6** — MySQL upsert affected-rows counts spelled out (insert 1, update to new values 2, set to current values 0 unless CLIENT_FOUND_ROWS).
 - **v1.2.5** — review fixes from the awesome-copilot submission.
