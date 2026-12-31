@@ -68,6 +68,7 @@ Details, method and raw tables: [benchmark-olist.md](benchmark-olist.md) · [ben
 
 ## Versions
 
+- **v1.2.12** — incident mode: assess rollback cost (undo/WAL volume, duration, locks held) before terminating an idle or active blocker; each batch verified against its own expected slice, never the whole approved total.
 - **v1.2.11** — incident mode (blocker-first triage, cancel before kill) and a reproducible benchmark standard in [`benchmark/README.md`](benchmark/README.md); no new benchmark run.
 - **v1.2.10** — lock timeout: only an infinite wait is tightened and restored; a finite session timeout is kept as the caller's policy instead of being overwritten with -1.
 - **v1.2.9** — valid T-SQL template (unqualified SET target; `SET LOCK_TIMEOUT` restored as a literal, not a variable), equivalence proven by full both-directions comparison (counts/checksum/sample are only a screen), and MySQL upsert has no conflict target.
