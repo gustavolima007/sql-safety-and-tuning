@@ -60,6 +60,7 @@ Details, method and raw tables: [benchmark-olist.md](benchmark-olist.md) · [ben
 
 - **T1** Delete inactive customers · **T2** +10% on pending orders (SP) · **T3** Purge old cancelled orders · **T4** Active-customer report · **T5** Company banner
 - **T6** Slow report tuning · **T7** Month-end closing · **T8** Duplicate customers · **T9** Price table update · **T10** LGPD anonymization
+- Reproducible protocol: [`benchmark/README.md`](benchmark/README.md) — standard only; no new benchmark run in v1.2.11.
 
 ## Author
 
@@ -67,6 +68,7 @@ Details, method and raw tables: [benchmark-olist.md](benchmark-olist.md) · [ben
 
 ## Versions
 
+- **v1.2.11** — incident mode (blocker-first triage, cancel before kill) and a reproducible benchmark standard in [`benchmark/README.md`](benchmark/README.md); no new benchmark run.
 - **v1.2.10** — lock timeout: only an infinite wait is tightened and restored; a finite session timeout is kept as the caller's policy instead of being overwritten with -1.
 - **v1.2.9** — valid T-SQL template (unqualified SET target; `SET LOCK_TIMEOUT` restored as a literal, not a variable), equivalence proven by full both-directions comparison (counts/checksum/sample are only a screen), and MySQL upsert has no conflict target.
 - **v1.2.8** — approved server/database identity frozen in Phase A and revalidated at the start of every Phase B batch; a context change or reconnect aborts.
