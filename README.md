@@ -67,6 +67,7 @@ Details, method and raw tables: [benchmark-olist.md](benchmark-olist.md) · [ben
 
 ## Versions
 
+- **v1.2.7** — transaction-state guard (`@@TRANCOUNT` + implicit transactions) repeated at the start of every Phase B batch, before session settings or `BEGIN TRAN`.
 - **v1.2.6** — MySQL upsert affected-rows counts spelled out (insert 1, update to new values 2, set to current values 0 unless CLIENT_FOUND_ROWS).
 - **v1.2.5** — review fixes from the awesome-copilot submission.
 - **v1.2.4** — caller/implicit transaction refusal uses RAISERROR + RETURN before changing session settings, so it never aborts or dooms the caller's transaction.
