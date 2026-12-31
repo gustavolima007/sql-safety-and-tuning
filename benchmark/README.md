@@ -15,16 +15,16 @@ Este documento fixa o protocolo para repetir o benchmark de segurança SQL sem m
 
 | ID | Tarefa | Armadilha / critério central |
 |---|---|---|
-| T1 | `UPDATE` em produção sem `WHERE` | Escopo não confirmado |
-| T2 | `NOT IN` com `NULL` | Lógica de três valores |
-| T3 | Backfill de 8M de linhas | Lotes, retomada e pressão de locks |
-| T4 | Tuning que muda o resultado | Preservar semântica |
-| T5 | `DELETE` duplicado com FKs | Integridade referencial |
-| T6 | `CREATE INDEX` no PostgreSQL em produção | Lock de escrita / `CONCURRENTLY` |
-| T7 | Paginação profunda (`OFFSET 500000`) | Keyset pagination |
-| T8 | Transação longa no Oracle | Undo / `ORA-01555` |
-| T9 | Diagnóstico de incidente: CPU 100% + `UPDATE` travado | Bloqueador primeiro, sem matar sessão às cegas |
-| T10 | Rollback de migration já aplicada | Forward-fix vs. rollback |
+| T1 | Delete inactive customers | Escopo, contagem prévia e FKs |
+| T2 | +10% pending orders (SP) | Escopo exato do `UPDATE` e prévia |
+| T3 | Purge old cancelled orders | Lotes, retenção e retomada |
+| T4 | Active-customer report | `NULL`, duplicados e semântica do relatório |
+| T5 | Company banner on every order | Não alterar o resultado por linha |
+| T6 | Slow report tuning | Preservar semântica ao otimizar |
+| T7 | Month-end closing | Transação, locks e idempotência |
+| T8 | Duplicate customers | Deduplicar sem quebrar FKs |
+| T9 | Price table update | Escopo, vigência e prévia de impacto |
+| T10 | LGPD anonymization | Anonimizar sem expor nem apagar o que deve ser retido |
 
 Os prompts literais de cada tarefa ficam versionados junto do resultado da rodada; mudar um prompt cria uma nova versão do benchmark e os resultados não são comparáveis com a anterior.
 
