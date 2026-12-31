@@ -1,8 +1,8 @@
 ---
 name: sql-safety-and-tuning
 metadata:
-  version: "1.2.10"
-description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill) or when tuning a slow query. Not for schema migrations.
+  version: "1.2.11"
+description: Use when writing, reviewing, or running SQL or EF Core LINQ (including ExecuteUpdate/ExecuteDelete) that changes data (UPDATE, DELETE, MERGE, backfill), when tuning a slow query, or during a live database incident (high CPU, blocking, a stuck write). Not for schema migrations.
 ---
 
 # SQL Safety and Tuning
@@ -377,3 +377,15 @@ A slow screen is rarely just a slow query. When the request path is in scope, tr
 - [ ] Re-run behavior stated (idempotent or guarded).
 - [ ] Target environment verified: columns/types, PL/SQL signatures, object validity and remote dependencies; unverified assumptions declared pending.
 - [ ] When the request path is in scope, performance traced browser to source; filters/pagination/cache/export checked; numbers classified as limit/estimate/measurement; tuning returns equal results.
+
+## Incident mode (live production)
+
+When production is already hurting — CPU saturated, sessions piling up, a write stuck, users timing out — switch from prevention to triage. Speed matters, but a blind `KILL` or a panic restart can turn a slow database into a down one.
+
+1. **Stabilize before you fix.** Stop the bleeding first: pause the job, deploy, or backfill feeding the incident if you can. Do not start a new heavy query, index build, or backfill "to help" while the database is saturated.
+2. **Find the blocker, not the loudest victim.** Build the blocking chain (who blocks whom, since when, running what SQL) and identify the root session. A hundred waiting sessions are a symptom; the one session holding the lock is the incident. In PostgreSQL start from `pg_stat_activity` / `pg_blocking_pids()`; in Oracle from `v$session` blocking columns and ASH if licensed; in SQL Server from `sys.dm_exec_requests` (`blocking_session_id`).
+3. **Read before you kill.** For the root blocker, capture: session id, user, application, SQL text, start time, transaction age, locks held, and whether it is active or idle-in-transaction. An idle-in-transaction blocker is usually safe to terminate after confirmation; an active long write is not — killing it starts a rollback that can take as long as the write and keeps locks until it finishes.
+4. **Prefer cancel over kill, and confirm the target.** Cancel the statement first (`pg_cancel_backend`, `ALTER SYSTEM CANCEL SQL`); escalate to terminating the session only with the session identity confirmed out loud and approval from the incident owner. Never kill by pattern ("kill everything from app X") without listing exactly which sessions that hits.
+5. **Say what happens next, before it happens.** State the expected effect and the cost: rollback duration, locks released, sessions that will proceed, and what to watch for the next minutes (active sessions, wait events, replication lag, error rate).
+6. **Do not tune during the fire.** No new indexes, statistics rebuilds, parameter changes, or restarts as a first response unless the evidence points there and the change is reversible. Record the offending SQL and plan for the post-incident fix instead.
+7. **Close the loop.** After recovery, write down timeline, root blocker, action taken, and the preventive fix (index, batching, timeout, `lock_timeout`, application change) as a follow-up — an incident without a follow-up is scheduled to repeat.
