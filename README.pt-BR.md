@@ -67,6 +67,7 @@ Detalhe, método e tabelas brutas: [benchmark-olist.md](benchmark-olist.md) · [
 
 ## Versões
 
+- **v1.2.11** — modo incidente (bloqueador primeiro, cancelar antes de matar) e padrão reproduzível de benchmark em [`benchmark/README.md`](benchmark/README.md); sem nova execução.
 - **v1.2.10** — lock timeout: só a espera infinita é apertada e restaurada; timeout finito da sessão é mantido como política do chamador, sem sobrescrever com -1.
 - **v1.2.9** — template T-SQL válido (SET sem alias; `SET LOCK_TIMEOUT` restaurado como literal, não variável), equivalência provada por comparação completa nos dois sentidos (contagem/checksum/amostra são só triagem) e upsert no MySQL sem conflict target.
 - **v1.2.8** — identidade aprovada de servidor/banco congelada na Fase A e revalidada no início de cada lote da Fase B; mudança de contexto ou reconexão aborta.
